@@ -126,9 +126,9 @@ class MainActivity : ComponentActivity() {
                         mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(b))
                 }
                 PAGE.matchEntire(path)?.let { m ->
-                    val png = pages.pagePng(m.groupValues[1].toInt()) ?: return notFound()
-                    return WebResourceResponse("image/png", null, 200, "OK",
-                        mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(png))
+                    val jpg = pages.pageImage(m.groupValues[1].toInt()) ?: return notFound()
+                    return WebResourceResponse("image/jpeg", null, 200, "OK",
+                        mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(jpg))
                 }
                 return assets.shouldInterceptRequest(url) ?: notFound()
             }
@@ -348,7 +348,7 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val HOST = WebViewAssetLoader.DEFAULT_DOMAIN
-        val PAGE = Regex("/native/page/(\\d{1,5})\\.png")
+        val PAGE = Regex("/native/page/(\\d{1,5})\\.jpg")
         const val HANDLED = "handled"
         const val MAX_BYTES = 64 * 1024 * 1024
         val DARK_BG = Color.parseColor("#0f1419")

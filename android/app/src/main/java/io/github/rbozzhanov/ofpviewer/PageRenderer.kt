@@ -41,12 +41,14 @@ class PageRenderer(cacheDir: File) {
     }
 
     /**
-     * Page [index] (from 0) as a PNG, its longer side [LONG_SIDE] pixels: enough
+     * Page [index] (from 0) as a JPEG, its longer side [LONG_SIDE] pixels: enough
      * detail for a chart to be zoomed into several times on an unfolded screen.
+     * JPEG rather than PNG because it is made several times faster, which is what
+     * a strip of pages scrolled through needs; at this quality text stays clean.
      * Null if there is no such page or no document.
      */
     @Synchronized
-    fun pagePng(index: Int): ByteArray? {
+    fun pageImage(index: Int): ByteArray? {
         val r = renderer ?: return null
         if (index < 0 || index >= r.pageCount) return null
         r.openPage(index).use { page ->
@@ -58,8 +60,8 @@ class PageRenderer(cacheDir: File) {
                 // A PDF page has no background of its own; paper is white.
                 bmp.eraseColor(Color.WHITE)
                 page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                val out = ByteArrayOutputStream(w * h / 4)
-                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                val out = ByteArrayOutputStream(w * h / 8)
+                bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
                 return out.toByteArray()
             } finally {
                 bmp.recycle()

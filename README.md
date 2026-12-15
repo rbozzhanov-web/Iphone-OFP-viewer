@@ -142,9 +142,12 @@ does nothing at all.
 
 **The document as it was sent.** The page button in the header (beside the
 theme and home buttons) opens the original PDF itself — every page in order,
-drawn exactly as in the file, with nothing read out of it — in the same viewer
-as the charts: pinch to zoom, ‹ › to turn pages. It reopens on the page it was
-last left at, until another plan is opened.
+drawn exactly as in the file, with nothing read out of it — as one strip
+scrolled from top to bottom, flicked like any long page. Two fingers zoom (the
+pages are laid out larger, so they stay sharp), two taps go in and back out to
+the page width, Prev/Next jump a page, and the counter shows the page at the
+middle of the screen. It reopens on the page it was last left at, until another
+plan is opened. Only the pages near the screen are drawn at a time.
 
 ## On its side
 

@@ -508,6 +508,22 @@ mark.tafnow{background:color-mix(in srgb,var(--acc) 22%,transparent);color:inher
   -webkit-backdrop-filter:none;backdrop-filter:none}
 .viewer .chartbox{flex:1;min-height:0;height:auto;max-height:none;border-radius:0}
 body.locked{overflow:hidden}
+/* The original document as one strip of pages, scrolled like any long page —
+   a flick carries on by itself. Zooming lays the strip out wider rather than
+   magnifying a picture of it, so the pages are drawn sharp at every size; all
+   its lengths scale with --z, so a zoom keeps the same point under the fingers. */
+.strip{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;touch-action:pan-x pan-y;
+  -webkit-overflow-scrolling:touch;background:var(--line)}
+.strip.hide{display:none}
+.strip .pages{--z:1;margin:0 auto;padding:calc(8px * var(--z)) 0}
+.strip .pg{position:relative;width:100%;background:#fff;margin:0 0 calc(8px * var(--z));
+  box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.strip .pg:last-child{margin-bottom:0}
+.strip .pg img{position:absolute;inset:0;width:100%;height:100%;display:block;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.strip .pg span{position:absolute;inset:0;display:grid;place-items:center;padding:14px;text-align:center;
+  color:#8a96a3;font:12px/1.5 ui-monospace,Menlo,monospace}
+.strip .pg span a{color:#2f6fbd}
 
 .empty{padding:26px 14px;text-align:center;color:var(--dim);font-size:13.5px;line-height:1.6}
 .foot{margin:14px 2px 0;font-size:11.5px;line-height:1.7;color:var(--fld)}
@@ -579,6 +595,7 @@ body.locked{overflow:hidden}
       <button type="button" class="ghost sm" id="cClose">Close</button>
     </div>
     <div class="chartbox" id="cBox"></div>
+    <div class="strip hide" id="cStrip"></div>
   </div>
 </div>
 
@@ -1449,7 +1466,7 @@ function androidPageUrl(p){
     if (!window.OFPAndroid.setPdf(btoa(bin))) throw new Error('the app could not open this PDF');
     ANDROID_DOC = DOC; ANDROID_GEN++;
   }
-  return `/native/page/${p}.png?plan=${ANDROID_GEN}`;
+  return `/native/page/${p}.jpg?plan=${ANDROID_GEN}`;
 }
 
 /* ---- OFP identity and briefing sections ---- */
@@ -2121,16 +2138,10 @@ async function importShortcutPDF(){
    screen away from anyone who only wanted to look at it. */
 $('#homeBtn').onclick = () => { hideMsg('#m1'); showApp(false); };
 /* The document itself, as it was sent: every page in order, drawn exactly as in
-   the PDF and nothing read out of it. It opens where it was last left, for the
-   plan that is open. */
+   the PDF and nothing read out of it, as one strip scrolled from top to bottom.
+   It opens where it was last left, for the plan that is open. */
 let RAW_AT = 0;
-$('#pdfBtn').onclick = () => {
-  if (!DOC) return;
-  const n = DOC.pages().length;
-  if (!n) return;
-  openViewer(Math.min(RAW_AT, n - 1),
-    Array.from({ length: n }, (_, page) => ({ page, orig: true, raw: true, url: null })));
-};
+$('#pdfBtn').onclick = () => openStrip();
 $('#backBtn').onclick = () => showApp(true);
 $('#resetBtn').onclick = reset;
 
@@ -2879,21 +2890,19 @@ function openViewer(i, list){
   paintChart();
 }
 function closeViewer(){
+  if (STRIP.on) stripClose();
   $('#cView').classList.add('hide');
   document.body.classList.remove('locked');
 }
-$('#cPrev').onclick = () => { if (chartAt > 0){ chartAt--; paintChart(); } };
-$('#cNext').onclick = () => { if (chartAt < SHEETS.length - 1){ chartAt++; paintChart(); } };
-$('#cFit').onclick = () => fitChart();
+$('#cPrev').onclick = () => { if (STRIP.on) stripStep(-1); else if (chartAt > 0){ chartAt--; paintChart(); } };
+$('#cNext').onclick = () => { if (STRIP.on) stripStep(1); else if (chartAt < SHEETS.length - 1){ chartAt++; paintChart(); } };
+$('#cFit').onclick = () => STRIP.on ? stripZoom(1, 0, 0) : fitChart();
 $('#cClose').onclick = closeViewer;
 
 async function paintChart(){
   const c = SHEETS[chartAt], box = $('#cBox');
   if (!c || !box) return;
-  if (c.raw) RAW_AT = c.page;
-  $('#cWho').textContent = c.raw
-    ? `original PDF · page ${c.page + 1} of ${SHEETS.length}`
-    : c.orig
+  $('#cWho').textContent = c.orig
     ? `page ${c.page + 1} of the PDF` + (SHEETS.length > 1 ? ` · ${chartAt + 1} of ${SHEETS.length}` : '')
     : `${chartAt + 1} of ${SHEETS.length} · page ${c.page + 1}`;
   $('#cPrev').disabled = chartAt === 0;
@@ -3038,9 +3047,199 @@ function bindPinch(box){
   }, { passive: false });
 }
 
+/* ---- the original document, as a strip ----
+   Pages are laid out at their own proportions before any is drawn, so the strip
+   has its full length at once and a jump to page 40 lands on page 40. Only the
+   pages near the screen are drawn; those scrolled well away are let go again, so
+   a long package costs no more memory than its next few pages. */
+const STRIP = { on: false, z: 1, io: null, wait: new Map(), pinch: null, raf: 0, tapAt: 0, tapX: 0, tapY: 0 };
+const ZMAX = 6;
+function stripPg(p){ return $('#cStrip').querySelector(`.pg[data-p="${p}"]`); }
+function stripLayout(){
+  const box = $('#cStrip'), w = box.firstChild;
+  if (!w) return;
+  w.style.width = Math.round(box.clientWidth * STRIP.z) + 'px';
+  w.style.setProperty('--z', STRIP.z);
+  const fit = $('#cFit');
+  if (fit) fit.disabled = STRIP.z <= 1.01;
+}
+// The page at the middle of the screen, and how far down it the middle falls.
+function stripAt(){
+  const box = $('#cStrip'), mid = box.scrollTop + box.clientHeight / 2;
+  const all = box.querySelectorAll('.pg');
+  let p = 0;
+  for (let i = 0; i < all.length; i++){ if (all[i].offsetTop <= mid) p = i; else break; }
+  const d = all[p];
+  return { p, f: d ? (mid - d.offsetTop) / d.offsetHeight : 0,
+           x: box.scrollWidth > box.clientWidth ? box.scrollLeft / box.scrollWidth : 0 };
+}
+function stripGo(at){
+  const box = $('#cStrip'), d = stripPg(at.p);
+  if (!d) return;
+  box.scrollTop = d.offsetTop + (at.f || 0) * d.offsetHeight - box.clientHeight / 2;
+  box.scrollLeft = (at.x || 0) * box.scrollWidth;
+}
+function stripWho(){
+  if (!STRIP.on) return;
+  const n = $('#cStrip').querySelectorAll('.pg').length, p = stripAt().p;
+  RAW_AT = p;
+  $('#cWho').textContent = `PDF · ${p + 1} / ${n}`;
+  $('#cPrev').disabled = p === 0;
+  $('#cNext').disabled = p === n - 1;
+}
+function stripStep(dir){
+  const box = $('#cStrip'), d = stripPg(stripAt().p + dir);
+  if (d) box.scrollTo({ top: d.offsetTop - 8 * STRIP.z, behavior: 'smooth' });
+}
+// Scale about a point of the screen, so the page grows out of what is under the
+// fingers. Every length in the strip scales with it, so the point stays put.
+function stripZoom(z, fx, fy){
+  const box = $('#cStrip');
+  z = Math.max(1, Math.min(ZMAX, z));
+  if (Math.abs(z - STRIP.z) < 1e-3) return;
+  const k = z / STRIP.z, cx = box.scrollLeft + fx, cy = box.scrollTop + fy;
+  STRIP.z = z;
+  stripLayout();
+  box.scrollLeft = cx * k - fx;
+  box.scrollTop = cy * k - fy;
+}
+function stripDraw(d, p){
+  if (d.querySelector('img')) return;
+  const say = html => { d.querySelector('span').innerHTML = html; };
+  let url;
+  try { url = window.OFPAndroid ? androidPageUrl(p) : origUrl(p); }
+  catch (e){ say(`Could not read page ${p + 1}: ${esc(e.message)}`); return; }
+  const img = new Image();
+  img.alt = 'Page ' + (p + 1); img.draggable = false; img.decoding = 'async';
+  img.onload = () => {
+    if (!img.naturalWidth || !img.naturalHeight) return;
+    // A page turned on its side in the PDF arrives the other way round from the
+    // size it was laid out at; growing it above the screen must not move the screen.
+    const box = $('#cStrip'), above = d.offsetTop + d.offsetHeight <= box.scrollTop, h0 = d.offsetHeight;
+    d.style.aspectRatio = img.naturalWidth + ' / ' + img.naturalHeight;
+    if (above) box.scrollTop += d.offsetHeight - h0;
+  };
+  img.onerror = () => {
+    img.remove();
+    say(window.OFPAndroid ? `The app could not draw page ${p + 1}.`
+      : `This browser cannot show a PDF page here. <a href="${url}" target="_blank" rel="noopener">Open page ${p + 1}</a>`);
+  };
+  img.src = url;
+  d.appendChild(img);
+}
+function openStrip(){
+  if (!DOC) return;
+  const pages = DOC.pages(), n = pages.length;
+  if (!n) return;
+  const num = v => { const x = typeof v === 'number' ? v : +DOC.get(v); return isFinite(x) ? x : 0; };
+  const box = $('#cStrip'), w = document.createElement('div');
+  w.className = 'pages';
+  pages.forEach((pg, p) => {
+    let W = 612, H = 792;
+    try {
+      const mb = (pg.MediaBox || [0, 0, 612, 792]).map(num);
+      W = Math.abs(mb[2] - mb[0]) || 612; H = Math.abs(mb[3] - mb[1]) || 792;
+      if (num(pg.dict && pg.dict.Rotate) % 180) [W, H] = [H, W];
+    } catch (e){}
+    const d = document.createElement('div');
+    d.className = 'pg'; d.dataset.p = p;
+    d.style.aspectRatio = W + ' / ' + H;
+    d.innerHTML = `<span>${p + 1}</span>`;
+    w.appendChild(d);
+  });
+  box.replaceChildren(w);
+  STRIP.on = true; STRIP.z = 1;
+  $('#cBox').classList.add('hide');
+  box.classList.remove('hide');
+  $('#cView').classList.remove('hide');
+  document.body.classList.add('locked');
+  bindStrip(box);
+  stripLayout();
+  const first = stripPg(Math.min(RAW_AT, n - 1));
+  box.scrollTop = RAW_AT > 0 ? first.offsetTop - 8 : 0;
+  // A page is drawn only once it has stayed near the screen a moment, so a fast
+  // flick through forty pages does not ask for forty of them on the way.
+  STRIP.io = new IntersectionObserver(es => es.forEach(e => {
+    const d = e.target, p = +d.dataset.p;
+    if (e.isIntersecting){
+      if (!d.querySelector('img') && !STRIP.wait.has(p))
+        STRIP.wait.set(p, setTimeout(() => { STRIP.wait.delete(p); if (STRIP.on) stripDraw(d, p); }, 120));
+    } else {
+      clearTimeout(STRIP.wait.get(p)); STRIP.wait.delete(p);
+      const img = d.querySelector('img');
+      if (img){ img.onload = img.onerror = null; img.removeAttribute('src'); img.remove(); }
+    }
+  }), { root: box, rootMargin: '150% 0px' });
+  box.querySelectorAll('.pg').forEach(d => STRIP.io.observe(d));
+  stripWho();
+}
+function stripClose(){
+  stripWho();
+  STRIP.on = false;
+  if (STRIP.io) STRIP.io.disconnect();
+  STRIP.io = null;
+  for (const t of STRIP.wait.values()) clearTimeout(t);
+  STRIP.wait.clear();
+  const box = $('#cStrip');
+  box.replaceChildren();
+  box.classList.add('hide');
+  $('#cBox').classList.remove('hide');
+  $('#cPrev').disabled = $('#cNext').disabled = false;
+}
+function bindStrip(box){
+  if (box.dataset.bound) return;
+  box.dataset.bound = '1';
+  box.addEventListener('scroll', () => {
+    if (STRIP.raf) return;
+    STRIP.raf = requestAnimationFrame(() => { STRIP.raf = 0; stripWho(); });
+  }, { passive: true });
+  // One finger scrolls, natively, with its own momentum. Two pinch: the strip
+  // takes that gesture for itself, so the app around it never zooms.
+  const two = e => {
+    const r = box.getBoundingClientRect(), a = e.touches[0], b = e.touches[1];
+    return { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+             x: (a.clientX + b.clientX) / 2 - r.left, y: (a.clientY + b.clientY) / 2 - r.top };
+  };
+  box.addEventListener('touchstart', e => {
+    if (e.touches.length === 2){ e.preventDefault(); STRIP.pinch = { ...two(e), z: STRIP.z }; }
+  }, { passive: false });
+  box.addEventListener('touchmove', e => {
+    if (!STRIP.pinch || e.touches.length !== 2) return;
+    e.preventDefault();
+    const t = two(e);
+    // Two fingers moving together also drag the strip.
+    box.scrollLeft -= t.x - STRIP.pinch.x; box.scrollTop -= t.y - STRIP.pinch.y;
+    STRIP.pinch.x = t.x; STRIP.pinch.y = t.y;
+    stripZoom(STRIP.pinch.z * t.d / STRIP.pinch.d, t.x, t.y);
+  }, { passive: false });
+  const end = e => { if (e.touches.length < 2) STRIP.pinch = null; };
+  box.addEventListener('touchend', end);
+  box.addEventListener('touchcancel', end);
+  box.addEventListener('gesturestart', e => e.preventDefault());
+  // Two taps go in on what is under them, and back out to the page width.
+  box.addEventListener('click', e => {
+    const r = box.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, now = Date.now();
+    if (now - STRIP.tapAt < 320 && Math.hypot(x - STRIP.tapX, y - STRIP.tapY) < 30){
+      STRIP.tapAt = 0;
+      stripZoom(STRIP.z > 1.05 ? 1 : 2.5, x, y);
+    } else { STRIP.tapAt = now; STRIP.tapX = x; STRIP.tapY = y; }
+  });
+  // A trackpad pinch, or ctrl with the wheel, on a computer; the plain wheel scrolls.
+  box.addEventListener('wheel', e => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    const r = box.getBoundingClientRect();
+    stripZoom(STRIP.z * Math.exp(-e.deltaY / 200), e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+}
+
 // A turn of the phone changes the box under the sheet, so the sheet is fitted to
-// it again rather than left hanging off an edge.
-addEventListener('resize', () => { if (chartImg()) fitChart(); });
+// it again rather than left hanging off an edge. Folding or unfolding does the
+// same to the strip, which keeps the page that was being read.
+addEventListener('resize', () => {
+  if (STRIP.on){ const at = stripAt(); stripLayout(); stripGo(at); return; }
+  if (chartImg()) fitChart();
+});
 addEventListener('keydown', e => { if (e.key === 'Escape') closeViewer(); });
 
 
