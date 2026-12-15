@@ -53,6 +53,11 @@ class MainActivity : ComponentActivity() {
     private val inbox = Inbox()
     private lateinit var pages: PageRenderer
     private var pageLoaded = false
+    private var resumeWhenLoaded = false
+    /** The page was started without the last plan, to wait for a document. */
+    private var pageWaiting = false
+    /** The last document taken from an intent, so a restored activity does not open it twice. */
+    private var handled: String? = null
     private var chooser: ValueCallback<Array<Uri>>? = null
 
     private val pickPdf = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -142,6 +147,7 @@ class MainActivity : ComponentActivity() {
 
             override fun onPageFinished(view: WebView, url: String) {
                 pageLoaded = true
+                if (resumeWhenLoaded) resumeLast()
                 deliver()
             }
         }
@@ -179,15 +185,27 @@ class MainActivity : ComponentActivity() {
             }
         })
 
-        web.loadUrl("https://$HOST/assets/web/index.html?shell=android")
+        // Started to open a document: the page is told so (inbox=1) and waits for
+        // it, rather than first bringing back the plan that was open last time.
+        // Brought back after Android closed it in the background, the activity may
+        // still hold the intent it already opened; that one is not opened again.
+        handled = savedInstanceState?.getString(HANDLED)
+        val incoming = documentIn(intent)?.takeIf { it.toString() != handled }
+        pageWaiting = incoming != null
+        web.loadUrl("https://$HOST/assets/web/index.html?shell=android" + if (incoming != null) "&inbox=1" else "")
 
-        if (savedInstanceState == null) handleIntent(intent)
+        incoming?.let { open(it) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntent(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(HANDLED, handled)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -219,15 +237,25 @@ class MainActivity : ComponentActivity() {
 
     /* ---- documents arriving from other apps ---- */
 
-    private fun handleIntent(intent: Intent?) {
-        intent ?: return
+    /** The document an intent brings, if it brings one this app should open. */
+    private fun documentIn(intent: Intent?): Uri? {
+        intent ?: return null
         // Reopened from Recents: the document it was started with has been read already.
-        if (0 != (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)) return
-        val uri: Uri = when (intent.action) {
+        if (0 != (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)) return null
+        return when (intent.action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
             else -> null
-        } ?: return
+        }
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        val uri = documentIn(intent) ?: return
+        open(uri)
+    }
+
+    private fun open(uri: Uri) {
+        handled = uri.toString()
         thread(name = "inbox") {
             val result = runCatching { read(uri) }
             runOnUiThread {
@@ -236,6 +264,11 @@ class MainActivity : ComponentActivity() {
                     deliver()
                 }.onFailure { e ->
                     Toast.makeText(this, "Could not open the document: ${e.message}", Toast.LENGTH_LONG).show()
+                    // The page was told to wait for this one; give it back the last plan.
+                    if (pageWaiting) {
+                        pageWaiting = false
+                        if (pageLoaded) resumeLast() else resumeWhenLoaded = true
+                    }
                 }
             }
         }
@@ -263,10 +296,16 @@ class MainActivity : ComponentActivity() {
         return name to out.toByteArray()
     }
 
+    private fun resumeLast() {
+        resumeWhenLoaded = false
+        web.evaluateJavascript("window.__ofpResume && window.__ofpResume()", null)
+    }
+
     /** Tells the page a document is waiting, once it is there to be told. */
     private fun deliver() {
         if (!pageLoaded) return
         val name = inbox.announce() ?: return
+        pageWaiting = false
         web.evaluateJavascript("window.__ofpOpen && window.__ofpOpen(${JSONObject.quote(name)})", null)
     }
 
@@ -310,6 +349,7 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val HOST = WebViewAssetLoader.DEFAULT_DOMAIN
         val PAGE = Regex("/native/page/(\\d{1,5})\\.png")
+        const val HANDLED = "handled"
         const val MAX_BYTES = 64 * 1024 * 1024
         val DARK_BG = Color.parseColor("#0f1419")
         val LIGHT_BG = Color.parseColor("#f2f5f8")

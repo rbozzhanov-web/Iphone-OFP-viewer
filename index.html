@@ -2184,6 +2184,7 @@ async function loadBuffer(name, size, buf, resumed){
    which costs a copy half as large again and the pause to build it, on the one
    thread that is drawing. */
 window.__ofpOpen = name => new Promise(resolve => {
+  ++LOADGEN;                   // a plan being brought back from storage now gives way
   const fail = why => {
     msg('#m1', 'Could not read the document that was sent over: ' + why, 'err');
     showApp(false);
@@ -3243,15 +3244,23 @@ async function dropSession(){
 }
 async function resumeSession(){
   if (typeof indexedDB === 'undefined') return;
+  // Any plan opened while this one is still being read back wins: the read is
+  // dropped rather than drawn over it.
+  const gen = LOADGEN;
   let meta;
   try { meta = JSON.parse(localStorage.getItem(LAST) || 'null'); } catch(e){ return; }
   if (!meta) return;
   let rec;
   try { rec = await idbGet('last'); } catch(e){ return; }
   if (!rec || !rec.buf || rec.name !== meta.name || rec.size !== meta.size) return;
+  if (gen !== LOADGEN) return;
   await loadBuffer(rec.name, rec.size, rec.buf, true);
 }
-resumeSession();
+// Started by "Open with" or "Share", the Android app says so (?inbox=1): the plan
+// it is handing over is the one to show, so the last one is not brought back
+// first. If the hand-over fails, the app asks for the last one after all.
+window.__ofpResume = resumeSession;
+if (!/[?&]inbox=1\b/.test(location.search)) resumeSession();
 </script>
 </body>
 </html>
