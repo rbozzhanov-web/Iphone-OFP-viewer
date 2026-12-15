@@ -545,6 +545,7 @@ body.locked{overflow:hidden}
   <header class="bar">
     <div class="bartop">
       <div class="ident"><b id="hTitle">—</b></div>
+      <button type="button" class="barbtn" id="pdfBtn" aria-label="Original PDF" title="Original PDF"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h8.5L19 8v12.5H6z"/><path d="M14 3.5V8.5h5"/><path d="M9 13h7M9 16.5h5"/></svg></button>
       <button type="button" class="barbtn" id="themeBtn" aria-label="Colour theme" title="Colour theme"></button>
       <button type="button" class="barbtn" id="homeBtn" aria-label="Start screen" title="Start screen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.6 11.2 12 4.5l8.4 6.7"/><path d="M6.2 9.4V19.5h11.6V9.4"/></svg></button>
     </div>
@@ -2119,6 +2120,17 @@ async function importShortcutPDF(){
    to it — so the file picker is not forced open on the way; that took the
    screen away from anyone who only wanted to look at it. */
 $('#homeBtn').onclick = () => { hideMsg('#m1'); showApp(false); };
+/* The document itself, as it was sent: every page in order, drawn exactly as in
+   the PDF and nothing read out of it. It opens where it was last left, for the
+   plan that is open. */
+let RAW_AT = 0;
+$('#pdfBtn').onclick = () => {
+  if (!DOC) return;
+  const n = DOC.pages().length;
+  if (!n) return;
+  openViewer(Math.min(RAW_AT, n - 1),
+    Array.from({ length: n }, (_, page) => ({ page, orig: true, raw: true, url: null })));
+};
 $('#backBtn').onclick = () => showApp(true);
 $('#resetBtn').onclick = reset;
 
@@ -2167,7 +2179,7 @@ async function loadBuffer(name, size, buf, resumed){
     return false;
   }
   if (gen !== LOADGEN) return false;
-  PLAN = plan; DOC = plan.doc; NAME = name;
+  PLAN = plan; DOC = plan.doc; NAME = name; RAW_AT = 0;
   render();
   showApp(true);
   if (!resumed) keepSession(name, size, buf);
@@ -2878,7 +2890,10 @@ $('#cClose').onclick = closeViewer;
 async function paintChart(){
   const c = SHEETS[chartAt], box = $('#cBox');
   if (!c || !box) return;
-  $('#cWho').textContent = c.orig
+  if (c.raw) RAW_AT = c.page;
+  $('#cWho').textContent = c.raw
+    ? `original PDF · page ${c.page + 1} of ${SHEETS.length}`
+    : c.orig
     ? `page ${c.page + 1} of the PDF` + (SHEETS.length > 1 ? ` · ${chartAt + 1} of ${SHEETS.length}` : '')
     : `${chartAt + 1} of ${SHEETS.length} · page ${c.page + 1}`;
   $('#cPrev').disabled = chartAt === 0;

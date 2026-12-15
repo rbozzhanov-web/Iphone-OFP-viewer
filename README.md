@@ -140,6 +140,12 @@ viewport itself is pinned at one scale — a page that quietly zoomed under a
 thumb would not read as an app — so a pinch or a double tap outside a chart
 does nothing at all.
 
+**The document as it was sent.** The page button in the header (beside the
+theme and home buttons) opens the original PDF itself — every page in order,
+drawn exactly as in the file, with nothing read out of it — in the same viewer
+as the charts: pinch to zoom, ‹ › to turn pages. It reopens on the page it was
+last left at, until another plan is opened.
+
 ## On its side
 
 A phone turned sideways has four hundred points of height instead of eight
