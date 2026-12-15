@@ -11,9 +11,12 @@ android {
         applicationId = "io.github.rbozzhanov.ofpviewer"
         minSdk = 26
         targetSdk = 35
-        // CI sets these from the run number and the release tag; a local build is 1 / 1.0.
-        versionCode = (System.getenv("VERSION_CODE") ?: "1").toInt()
-        versionName = System.getenv("VERSION_NAME") ?: "1.0"
+        // Android installs an update only over an older version number. Counting
+        // minutes since 2025 makes every build — on GitHub or on anyone's machine —
+        // newer than every build before it, so one always installs over the other.
+        versionCode = (System.getenv("VERSION_CODE")
+            ?: ((System.currentTimeMillis() - 1_735_689_600_000L) / 60_000L).toString()).toInt()
+        versionName = System.getenv("VERSION_NAME") ?: "1.0-local"
     }
 
     // One key for every build, so each APK installs over the one before it. A
